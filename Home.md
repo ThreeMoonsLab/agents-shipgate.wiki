@@ -1,6 +1,6 @@
 # Agents Shipgate
 
-> Manifest-first release readiness scanner for AI agent tool surfaces.
+> Static release-readiness scanner for AI agent tool surfaces.
 
 Agents Shipgate is an open-source CLI and GitHub Action that statically reviews the tools an AI agent can call, **before** the agent gets production-like permissions. It reads a `shipgate.yaml` manifest, normalizes tools from MCP / OpenAPI / OpenAI Agents SDK sources, and produces a deterministic markdown + JSON release-readiness report.
 
