@@ -1,6 +1,6 @@
 # Real-World Examples
 
-Three reproducible scans against public production tool surfaces. Numbers below come from `agents-shipgate v0.2.0`. All sources are public; nothing in these scans makes a network call beyond fetching the spec file.
+Four reproducible scans against public production tool surfaces. Numbers below come from `agents-shipgate v0.4.x`. All sources are public; nothing in these scans makes a network call beyond fetching the spec file.
 
 ---
 
@@ -234,9 +234,106 @@ The `SHIP-INVENTORY-LOW-CONFIDENCE-PRODUCTION-SURFACE` finding is the safety net
 
 ---
 
+## Anthropic Cookbook · Customer service agent
+
+The canonical [anthropic-cookbook](https://github.com/anthropics/anthropic-cookbook) example, scanned via the Anthropic Messages API adapter. Tool definitions and system prompt are pulled verbatim from [`tool_use/customer_service_agent.ipynb`](https://github.com/anthropics/anthropic-cookbook/blob/main/tool_use/customer_service_agent.ipynb).
+
+### The tools under review
+
+```json
+[
+  {
+    "name": "get_customer_info",
+    "description": "Retrieves customer information based on their customer ID...",
+    "input_schema": { "type": "object", "properties": { "customer_id": {"type": "string"} }, "required": ["customer_id"] }
+  },
+  {
+    "name": "get_order_details",
+    "description": "Retrieves the details of a specific order...",
+    "input_schema": { "type": "object", "properties": { "order_id": {"type": "string"} }, "required": ["order_id"] }
+  },
+  {
+    "name": "cancel_order",
+    "description": "Cancels an order based on the provided order ID...",
+    "input_schema": { "type": "object", "properties": { "order_id": {"type": "string"} }, "required": ["order_id"] }
+  }
+]
+```
+
+### Setup
+
+```bash
+mkdir anthropic-cs && cd anthropic-cs
+mkdir -p prompts tools
+# Save the tool array above as tools/anthropic-tools.json.
+# Save the cookbook's system prompt as prompts/system.md.
+```
+
+`shipgate.yaml`:
+
+```yaml
+version: "0.1"
+project:
+  name: anthropic-cookbook-customer-service
+agent:
+  name: customer-service-bot
+  declared_purpose:
+    - look up customer information
+    - retrieve order details
+    - cancel customer orders
+environment:
+  target: production_like
+anthropic:
+  prompt_files:
+    - prompts/system.md
+  tools:
+    - path: tools/anthropic-tools.json
+```
+
+### Run
+
+```bash
+agents-shipgate scan -c shipgate.yaml
+```
+
+### Result
+
+| Tools | Critical | High | Medium |
+|---:|---:|---:|---:|
+| 3 | **1** | **10** | **2** |
+
+**Tool inventory** (from `report.json`):
+
+| Name | Risk tags |
+|---|---|
+| `get_customer_info` | `customer_communication`, `read_only` |
+| `get_order_details` | `read_only` |
+| `cancel_order` | `customer_communication`, `destructive`, `write` |
+
+**The headline critical finding**:
+
+```json
+{
+  "check_id": "SHIP-POLICY-APPROVAL-MISSING",
+  "severity": "critical",
+  "tool_name": "cancel_order",
+  "evidence": {
+    "risk_tags": ["customer_communication", "destructive", "write"],
+    "policy_match": null
+  },
+  "recommendation": "Declare an approval policy for cancel_order or remove this tool from the release."
+}
+```
+
+**Why this matters.** The cookbook example is published as a teaching reference — Anthropic explicitly notes that "in a real-world scenario, these functions would interact with your actual customer database." Shipgate produces a finite punch list of the release-readiness gaps a team would need to close before promoting the pattern: `cancel_order` needs an approval policy (critical), both write/PII tools need declared auth scopes, owners, idempotency, and confirmation policies (high), and the function schemas need `additionalProperties: false` (high/medium).
+
+**Server-side built-in tools.** The companion [anthropic-quickstarts/agents](https://github.com/anthropics/anthropic-quickstarts/tree/main/agents) example wires custom tools alongside Anthropic-managed `web_search_20250305` and `code_execution_20250522`. Shipgate skips those with a warning — managed tools have no user-controlled schema, so there is nothing static to scan. The skipped names land in `report.source_warnings` and `anthropic_surface.skipped_server_tool_count` so reviewers can confirm coverage.
+
+---
+
 ## Reproducing locally
 
-The full set of scans takes about 90 seconds:
+The full set of scans takes about two minutes:
 
 ```bash
 pipx install agents-shipgate
@@ -284,6 +381,25 @@ tool_sources:
   - { id: sdk, type: openai_agents_sdk, path: examples/customer_service/main.py }
 EOF
   agents-shipgate scan -c shipgate.yaml --ci-mode advisory)
+
+# 4. Anthropic cookbook · customer service agent
+#    Save the `tools = [...]` block from the notebook as tools/anthropic-tools.json
+#    (the `[...]` array literal is already valid JSON):
+#    https://github.com/anthropics/anthropic-cookbook/blob/main/tool_use/customer_service_agent.ipynb
+mkdir -p anthropic-cs/{prompts,tools} && (cd anthropic-cs && \
+  echo 'You are a customer service chatbot for an e-commerce store.' > prompts/system.md && \
+  cat > shipgate.yaml <<'EOF'
+version: "0.1"
+project: { name: anthropic-cookbook-customer-service }
+agent:
+  name: customer-service-bot
+  declared_purpose: [look up customer information, retrieve order details, cancel customer orders]
+environment: { target: production_like }
+anthropic:
+  prompt_files: [prompts/system.md]
+  tools: [{ path: tools/anthropic-tools.json }]
+EOF
+  agents-shipgate scan -c shipgate.yaml --ci-mode advisory)
 ```
 
 Each run writes `agents-shipgate-reports/report.md` and `report.json` next to its `shipgate.yaml`.
@@ -299,6 +415,8 @@ Each run writes `agents-shipgate-reports/report.md` and `report.json` next to it
 | Static SDK extraction works without import | OpenAI Agents SDK: AST-only, no execution |
 | Decorator metadata is honored | `description_override` on `faq_lookup_tool` |
 | Production target adds safety net | `SHIP-INVENTORY-LOW-CONFIDENCE-PRODUCTION-SURFACE` on the SDK example |
+| Cross-framework: Anthropic Messages API | Anthropic cookbook: `cancel_order` fires `SHIP-POLICY-APPROVAL-MISSING` (critical) |
+| Server-side tools skipped with warning | Anthropic: `web_search_20250305`, `code_execution_20250522` excluded from inventory |
 | Path-traversal containment | A malicious `path: ../../etc/passwd` is rejected with `Input path resolves outside manifest directory` |
 | Plugin trust boundary | `--no-plugins` and `loaded_plugins[]` provenance work end-to-end |
 
