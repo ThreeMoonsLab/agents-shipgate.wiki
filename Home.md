@@ -1,8 +1,8 @@
 # Agents Shipgate
 
-> Static release-readiness scanner for AI agent tool surfaces.
+> The deterministic merge gate for AI-generated agent capability changes.
 
-Agents Shipgate is an open-source CLI and GitHub Action that statically reviews the tools an AI agent can call, **before** the agent gets production-like permissions. It reads a `shipgate.yaml` manifest, normalizes tools from MCP / OpenAPI / OpenAI Agents SDK sources, and produces a deterministic markdown + JSON release-readiness report.
+When a coding agent (Claude Code, Codex, Cursor) or a human changes what an AI agent can do, Agents Shipgate turns that diff into a deterministic merge verdict — **before** the agent gets production-like permissions. This open-source CLI and GitHub Action statically reviews the tools an agent can call: it reads a `shipgate.yaml` manifest, normalizes tools from MCP, OpenAPI, and SDK sources, and produces a deterministic Tool-Use Readiness Report (Markdown, JSON, SARIF).
 
 **Static by default.** No agent execution. No tool calls. No LLM calls. No MCP connections. No network. No telemetry.
 
