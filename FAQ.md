@@ -10,6 +10,16 @@ When an agent gains the ability to **act** — refund, email, cancel, deploy, mo
 
 Shipgate produces a deterministic answer to that question, before promotion.
 
+## What's the difference between `scan` and `verify`?
+
+`scan` reviews the whole declared tool surface in one shot — good for a first
+audit or a periodic full review. `verify` is the **merge-gate** loop: it runs the
+same checks on a PR **diff** (`--base`/`--head`), computes the capability change,
+and returns a deterministic merge verdict, so a reviewer sees exactly how *this*
+change moves the agent's reach. Both write `report.json`; the gate is
+`release_decision.decision` either way. In CI the GitHub Action delegates to
+`verify`, so PR comments are diff-aware.
+
 ## How is this different from evals?
 
 | | Evals | Shipgate |
@@ -81,6 +91,7 @@ No. There's no `posthog`/`sentry`/`mixpanel` import anywhere in the codebase. Lo
 The `run_id` is derived from a hash that includes paths and timestamps — it's a session ID, not a stable identifier. The fields you can rely on across machines:
 - `findings[].fingerprint` — deterministic from check_id + tool_name + canonical evidence
 - `findings[].id` — fingerprint + content-derived discriminator on collision
+- `release_decision.decision` — the deterministic release gate for the same input
 - `summary.*_count` — the same for the same input
 
 If you see a finding's `fingerprint` change between runs on the same input, that's a bug — please file it.
@@ -91,13 +102,7 @@ The model is built around tool-using agents specifically — `tool_sources`, `ri
 
 ## Roadmap
 
-The [ROADMAP.md](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/ROADMAP.md) is the source of truth. Headlines for v0.3+:
-- SARIF output (for IDE / GitHub code-scanning integration)
-- Baseline diff annotations on PRs
-- More granular API checks (split `SHIP-API-OPERATIONAL-READINESS`)
-- Optional trace-replay normalization
-- GitLab CI / CircleCI / Jenkins examples (covered now in [CI Recipes](CI-Recipes))
-- External policy/check packs
+The [ROADMAP.md](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/ROADMAP.md) is the source of truth. The current direction is the **deterministic merge-gate / verifier loop** — `verify` on PR diffs, merge verdicts, capability-change review, and routing trust-root edits to human review. Many earlier roadmap items have since shipped: SARIF output, the Release Evidence Packet, GitLab CI / CircleCI / Jenkins recipes, granular API checks, baselines, policy packs, and broader framework coverage (Anthropic, Google ADK, LangChain/LangGraph, CrewAI, Codex plugins, n8n).
 
 ## Pricing? Hosted version?
 

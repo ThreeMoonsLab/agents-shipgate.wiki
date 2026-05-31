@@ -12,7 +12,7 @@ A manifest declares:
 - **project / agent identity** — names used in run IDs, fingerprints, finding evidence
 - **declared purpose** — short prose used to detect scope contradictions (e.g. read-only purpose + DELETE tool → finding)
 - **environment.target** — `local | staging | production_like | production`. Production targets fire stricter inventory checks
-- **tool_sources** — pointers to MCP exports, OpenAPI specs, or OpenAI Agents SDK Python files
+- **tool_sources** — pointers to the supported tool surfaces: MCP exports, OpenAPI specs, OpenAI Agents SDK, Anthropic Messages API, Google ADK, LangChain/LangGraph, CrewAI, OpenAI API, Codex plugin packages, and n8n workflows
 - **permissions / policies / risk_overrides** — declared expectations against which checks fire
 - **ci** — advisory/strict mode and which severities fail
 - **checks.ignore** — explicit suppressions with required reasons
@@ -33,14 +33,14 @@ A `(tag, source, confidence, evidence)` record attached to a tool. Tags include 
 
 Hints are **inputs to checks**, not findings themselves. Most checks demand `min_confidence="medium"` to fire. You can promote, demote, or remove hints per tool via [`risk_overrides.tools`](Manifest-Reference#risk_overrides).
 
-Internally hints are produced by `core/risk_hints.py:_add_automatic_hints` plus your manual overrides. As of v0.2.0 the keyword classifier is fully tokenized — `"deploy"` matches the standalone token `deploy` but not the substring inside `deployments`.
+Internally hints are produced by `core/risk_hints.py:_add_automatic_hints` plus your manual overrides. The keyword classifier is fully tokenized — `"deploy"` matches the standalone token `deploy` but not the substring inside `deployments`.
 
 ## Check
 
-A pure function `(ScanContext) -> list[Finding]`. The 28 built-in checks are listed in the [Check Catalog](Check-Catalog) and live under `src/agents_shipgate/checks/`. Each has:
+A pure function `(ScanContext) -> list[Finding]`. The 80+ built-in checks are listed in the [Check Catalog](Check-Catalog) and live under `src/agents_shipgate/checks/`. Each has:
 - a stable **check ID** (e.g. `SHIP-POLICY-APPROVAL-MISSING`)
 - a **default severity** (`critical | high | medium | low | info`)
-- a **category** (`policy`, `auth`, `schema`, `documentation`, `inventory`, `manifest`, `scope`, `side_effects`, `api`)
+- a **category** — one of ~19, including `inventory`, `schema`, `auth`, `scope`, `policy`, `side_effects`, `evidence`, `security`, `manifest`, `baseline`, `documentation`, `action_surface`, `verify`, plus per-source families (`api`, `adk`, `langchain`, `crewai`, `codex_plugin`, `n8n`)
 
 You can override the severity via [`checks.severity_overrides`](Manifest-Reference#checksseverity_overrides) and add custom checks via [Plugin Authoring](Plugin-Authoring).
 
@@ -57,6 +57,34 @@ A single scan output. Every finding has:
 - `baseline_status` — `new`, `matched`, or `resolved` when a baseline is applied
 
 Fingerprints are content-addressed and stable across runs. They are the identity primitive used by suppressions and baselines.
+
+## Release decision
+
+The release gate. `report.json.release_decision.decision` is one of `blocked`,
+`review_required`, `insufficient_evidence`, or `passed`, derived from the active
+findings, declared policies, and any baseline. It is **baseline-aware** — a
+baseline-matched critical lands in `review_items` (accepted debt), not
+`blockers`. Read this field for gating, not the legacy `summary.status` (kept
+baseline-blind for v0.7 callers). Treat unknown future enum values as
+`review_required`.
+
+## Capability change
+
+The diff-derived delta in what an agent can do — tools, scopes, schemas, or
+policies **added, modified, or removed** between a base and a head ref. The
+verifier computes it so a reviewer sees exactly how a PR changed the agent's
+reach, not just the absolute surface.
+
+## Merge verdict & the verifier
+
+`agents-shipgate verify --base <ref> --head <ref>` runs the gate on a PR diff and
+returns a **merge verdict** — a deterministic projection of
+`release_decision.decision` for the ongoing-PR flow. It writes
+`agents-shipgate-reports/verifier.json` with the trigger and base-scan
+orchestration status; that file is **not** a second verdict — the gate remains
+`report.json.release_decision.decision`. Trust-root edits (weakening policies,
+baselines, waivers, CI, or agent instructions) surface as `SHIP-VERIFY-*`
+findings routed to human review, so a change can't quietly disable its own gate.
 
 ## Suppression
 
@@ -84,6 +112,7 @@ Shipgate runs as a **static analyzer**. By default it does **not** import user c
 | `2` | Manifest config error (typo, missing field) |
 | `3` | Input parse error (malformed YAML/JSON, path traversal blocked, file too large) |
 | `4` | Other Agents Shipgate error |
+| `6` | Baseline integrity failure |
 | `20` | Strict-mode gate failure (findings exist at `ci.fail_on` severity) |
 
 A nonzero exit is always either a real finding (`20`) or a real error (`2/3/4`). Check the stderr message to disambiguate. See [Troubleshooting](Troubleshooting).

@@ -1,66 +1,94 @@
 # Architecture
 
-For contributors and integrators who want to understand the internals. Pinned to v0.2.0; modules and APIs may evolve.
+For contributors and integrators who want to understand the internals. Reflects
+`agents-shipgate v0.10.0` (report schema `v0.22`); internal module paths are not
+a stable contract and may evolve — only the JSON wire contract and CLI surface in
+[STABILITY.md](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/STABILITY.md)
+are promised across `0.x`.
+
+Two execution shapes share one engine:
+
+- **`scan`** — the one-shot path: load → enrich → check → decide → report.
+- **`verify`** — the verify-first **merge gate** for a PR. It evaluates the
+  published trigger catalog against the local diff, optionally scans a locally
+  available base tree into an isolated temp dir, then runs exactly **one**
+  authoritative head scan. It projects a `merge_verdict` from the head scan's
+  `release_decision` and writes `verifier.json` as a trigger/base orchestration
+  artifact — **not** a second verdict. `report.json.release_decision.decision`
+  remains the only release gate. `verify` never fetches; the base ref must be
+  made available beforehand.
 
 ---
 
 ## High-level data flow
 
 ```
-shipgate.yaml
+(verify only) trigger eval over diff  +  optional isolated base scan
+    │
+    ▼
+shipgate.yaml  +  tool sources (10 adapter families)
     │
     ▼
 ┌─────────────────────┐
-│ config/loader.py    │  YAML → AgentsShipgateManifest (Pydantic, extra="forbid")
+│ config loader       │  YAML → manifest (Pydantic, extra="forbid", strict)
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ inputs/             │  load_mcp_tools / load_openapi_tools /
-│   mcp.py            │  load_openai_sdk_static_tools / load_openai_api_artifacts
-│   openapi.py        │  → list[LoadedToolSource]
-│   openai_sdk_…py    │
-│   openai_api.py     │
+│ inputs/ + adapters  │  MCP · OpenAPI · OpenAI Agents SDK · Anthropic ·
+│                     │  Google ADK · LangChain · CrewAI · OpenAI API ·
+│                     │  Codex plugin · n8n  → list[LoadedToolSource]
+│                     │  (+ third-party adapters via entry points)
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ cli/scan.py         │  flatten_and_deduplicate_tools (priority-based)
-│ _flatten…           │  → list[Tool]
+│ flatten + dedup     │  priority-based merge → list[Tool]
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ core/risk_hints.py  │  enrich_tools_with_risk_hints (HTTP method,
-│ enrich…             │  MCP annotations, tokenized keyword classifier,
-│                     │  manual overrides) → list[Tool] with risk_hints
+│ core/risk_hints     │  HTTP method, MCP annotations, tokenized keyword
+│                     │  classifier, manual overrides → Tools w/ risk_hints
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ checks/registry.py  │  run_checks (28 built-ins + opt-in plugins)
-│ run_checks          │  → list[Finding]
+│ action surface      │  action_surface_facts (one fact per loaded tool);
+│                     │  optional action_surface_diff vs base via --diff-from
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ core/findings.py    │  assign_finding_ids (fingerprint + collision discriminator)
-│                     │  apply_severity_overrides
-│                     │  apply_suppressions
+│ checks/registry     │  run_checks (80+ built-ins + opt-in plugins/policy packs)
+│                     │  → list[Finding] (incl. SHIP-ACTION-* / SHIP-VERIFY-*)
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ core/baseline.py    │  apply_baseline (matched / new / resolved)
+│ core/findings       │  fingerprint + collision discriminator,
+│                     │  severity overrides, suppressions
 └─────────────────────┘
     │
     ▼
 ┌─────────────────────┐
-│ report/             │  ReadinessReport → report.md, report.json
-│   markdown.py       │  + GitHub step summary
-│   json_report.py    │
-│ ci/                 │
-│   exit_policy.py    │  exit_code_for_report → 0 or 20
+│ core/baseline       │  apply_baseline (matched / new / resolved)
+└─────────────────────┘
+    │
+    ▼
+┌─────────────────────┐
+│ release_decision    │  baseline-aware gate → decision ∈
+│                     │  {blocked, review_required,
+│                     │   insufficient_evidence, passed}
+└─────────────────────┘
+    │
+    ▼
+┌─────────────────────┐
+│ report + packet     │  ReadinessReport → report.{md,json,sarif}
+│                     │  + Release Evidence Packet packet.{md,json,html,pdf}
+│                     │  + GitHub step summary
+│ ci/exit_policy      │  exit code → 0 / 2 / 3 / 4 / 20
+│ (verify) verifier   │  project merge_verdict, write verifier.json + pr-comment.md
 └─────────────────────┘
 ```
 
@@ -68,81 +96,102 @@ shipgate.yaml
 
 ## Module layout
 
+Illustrative (internal paths are not a stable contract):
+
 ```
 src/agents_shipgate/
 ├── __main__.py          # python -m agents_shipgate entry point
+├── triggers.py          # trigger-catalog evaluation (the one git-shelling module)
+├── fixtures.py          # bundled fixture resolution
 ├── cli/
-│   ├── main.py          # Typer app: scan, init, doctor, explain, list-checks, baseline
-│   ├── scan.py          # Orchestration: load → enrich → check → report
-│   └── discovery.py     # Workspace scan + manifest template generator
-├── config/
-│   ├── schema.py        # Pydantic manifest models (extra="forbid")
-│   └── loader.py        # YAML loader + typo suggester
-├── inputs/
-│   ├── common.py        # resolve_input_path, load_structured_file, schema_to_parameters
-│   ├── mcp.py           # MCP JSON tools/list export reader
-│   ├── openapi.py       # OpenAPI 3.x reader with bounded $ref resolution
-│   ├── openai_sdk_static.py  # Python AST extractor for @function_tool
-│   └── openai_api.py    # OpenAI Agents API artifacts (prompts, schemas, traces)
+│   ├── main.py          # Typer app + per-command registrars (_register_*.py)
+│   ├── scan/            # scan orchestration: load → enrich → check → decide → report
+│   ├── verify/          # verify merge-gate orchestrator + cli/verify/git.py probe
+│   ├── trigger.py       # `trigger` subcommand
+│   ├── bootstrap.py     # detect → init → scan → apply-patches chain
+│   ├── detect.py        # workspace classifier
+│   ├── discovery/       # workspace scan, manifest template, agent-instruction renderers
+│   ├── apply_patches.py # file-grouped, containment-checked patch applier
+│   ├── evidence_packet.py / explain_finding.py / findings.py / scenario.py
+│   └── self_check.py / diagnostics.py / agent_mode.py
+├── config/              # YAML loader + typo suggester
+├── schemas/             # PUBLIC wire-contract models (the stable API surface)
+│   ├── manifest/        # manifest v0.1 Pydantic models (strict, extra="forbid")
+│   ├── report.py        # ReadinessReport (report_schema_version "0.22")
+│   ├── packet.py        # EvidencePacket (packet_schema_version "0.6")
+│   ├── baseline.py      # baseline v0.5
+│   ├── verifier.py / verification.py   # verifier.json + VerificationContext
+│   ├── capability_change.py / surfaces.py   # capability delta + tool/action surfaces
+│   └── contract.py      # `contract --json` payload shape
+├── inputs/              # one module per adapter family + protocol.py / adapter_validation.py
+│   ├── mcp.py · openapi.py · openai_sdk_static.py · openai_api.py · anthropic_api.py
+│   ├── google_adk.py · langchain.py · crewai.py · codex_plugin.py · n8n/
+│   ├── policy_packs.py · validation.py · traces.py
+│   └── common.py        # resolve_input_path, load_structured_file, schema_to_parameters
 ├── core/
-│   ├── models.py        # Tool, Finding, ReadinessReport, etc.
-│   ├── context.py       # ScanContext (frozen dataclass)
-│   ├── risk_hints.py    # Tokenized keyword classifier + manual overrides
-│   ├── findings.py      # Fingerprinting, suppressions, severity overrides
-│   ├── baseline.py      # Save / load / apply baseline
-│   ├── errors.py        # Exception hierarchy
-│   └── logging.py       # Stderr logger + optional JSON formatter
+│   ├── context.py       # ScanContext + VerificationContext (frozen)
+│   ├── risk_hints.py    # tokenized keyword classifier + manual overrides
+│   ├── findings/        # fingerprinting, suppressions, release-decision gate
+│   ├── lenses/          # reviewer/agent/action-surface projections (incl. diffs)
+│   ├── baseline.py · baseline_audit.py   # save/load/apply + tamper-evident audit log
+│   ├── severity_overrides.py · dynamic_defaults.py · privacy.py · globbing.py
+│   └── errors.py · logging.py
 ├── checks/
-│   ├── registry.py      # Built-in check list + plugin loader
-│   ├── base.py          # tool_finding / agent_finding helpers
-│   ├── inventory.py
-│   ├── documentation.py
-│   ├── schema.py
-│   ├── auth.py
-│   ├── manifest_scope.py
-│   ├── manifest_consistency.py
-│   ├── policy.py
-│   ├── side_effects.py
-│   └── api.py           # OpenAI Agents API checks
-├── report/
-│   ├── markdown.py      # render_markdown_report
-│   └── json_report.py   # write_json_report
-└── ci/
-    ├── exit_policy.py   # exit_code_for_report (advisory vs strict)
-    └── github_summary.py  # GITHUB_STEP_SUMMARY emitter
+│   ├── registry.py      # BUILTIN_CHECKS list + plugin/adapter loader
+│   ├── base.py          # tool_finding / agent_finding helpers (set provenance_kind)
+│   ├── inventory · documentation · schema · auth · manifest_scope ·
+│   │   manifest_consistency · policy · side_effects · evidence · security
+│   ├── api.py           # OpenAI API checks
+│   ├── adk · langchain · crewai · codex_plugin · n8n   # per-framework checks
+│   ├── verify*.py       # SHIP-VERIFY-* trust-root checks (policy, ci_gate,
+│   │                    # baseline/waiver, agent instructions, trigger drift)
+│   └── baseline_integrity.py · plugin_validation.py
+├── report/              # json_report.py · markdown.py · sarif.py · summary_text.py
+├── packet/              # builder.py + md/html/pdf/json + evidence_matrix.py
+└── ci/                  # exit_policy.py (exit codes) + github_summary.py
 ```
 
 ---
 
 ## Key types
 
+> Public wire-contract models (`Finding`, `ReadinessReport`, `CheckMetadata`,
+> `EvidencePacket`, etc.) live under `agents_shipgate.schemas.*` — that is the
+> stable consumer API. Internal scan/domain containers live under
+> `agents_shipgate.core.*` and are **not** a stable import surface.
+
 ### `ScanContext` (`core/context.py`)
 
-Frozen dataclass passed to every check function:
+Frozen value object passed to every check function: the loaded manifest, the
+agent, the flattened+enriched `tools`, the config path, and the loaded API/
+framework artifacts. Checks must not mutate it. A sibling `VerificationContext`
+(populated only by `verify` or `scan --changed-files`) carries the diff/base
+signals the `SHIP-VERIFY-*` trust-root checks read; a plain `scan` leaves it
+absent, so those checks emit nothing.
 
-```python
-@dataclass(frozen=True)
-class ScanContext:
-    manifest: AgentsShipgateManifest
-    agent: Agent
-    tools: list[Tool]
-    config_path: Path
-    api_artifacts: OpenAIApiArtifacts | None
-```
+### `Tool` (`schemas`)
 
-Pure value object — checks must not mutate it.
+Carries the union of fields a check might inspect: name, description, source_type, schemas, parameters, annotations, auth scopes, risk_hints, owner, extraction confidence. Source-specific fields (HTTP method, MCP annotation hints) live under `annotations`.
 
-### `Tool` (`core/models.py`)
+### `Finding` (`schemas`)
 
-Pydantic model. Carries the union of fields a check might inspect: name, description, source_type, schemas, parameters, annotations, auth scopes, risk_hints, owner, extraction confidence. Source-specific fields (HTTP method, MCP annotation hints) live under `annotations`.
+Required fields: `check_id`, `title`, `severity`, `category`, `recommendation`, `provenance_kind`. Optional: `tool_id`, `tool_name`, `agent_id`, `evidence` (free-form dict), `confidence`, `source` (SourceReference). Set after creation: `id`, `fingerprint`, `suppressed`, `suppression_reason`, `baseline_status`, `blocks_release`. `provenance_kind` (`static_declaration | ast_extraction | keyword_heuristic | regex_heuristic | policy_pack`) is a reviewer-triage signal only — it never gates release; `blocks_release` (v0.16+) is the explicit policy-blocking bit set by Action Surface Diff and policy-pack rules.
 
-### `Finding` (`core/models.py`)
+### `CheckMetadata` (`schemas`)
 
-Pydantic model. Required fields: `check_id`, `title`, `severity`, `category`, `recommendation`. Optional: `tool_id`, `tool_name`, `agent_id`, `evidence` (free-form dict), `confidence`, `source` (SourceReference). Set after creation: `id`, `fingerprint`, `suppressed`, `suppression_reason`, `baseline_status`.
+Used by `list-checks` / `explain`. Plugins attach a `CheckMetadata` (or compatible dict) as `run.AGENTS_SHIPGATE_METADATA` to register catalog entries. Carries `floor_severity` (a hard severity floor no override can cross) and `dynamic_default` (whether the emitted severity depends on manifest values; plugins may not set it).
 
-### `CheckMetadata` (`core/models.py`)
+### The release decision (`core/findings`)
 
-Pydantic model used by `list-checks` / `explain`. Plugins attach a `CheckMetadata` (or compatible dict) as `run.AGENTS_SHIPGATE_METADATA` to register catalog entries.
+The baseline-aware gate that turns the active finding set into
+`release_decision.decision` ∈ {`blocked`, `review_required`,
+`insufficient_evidence`, `passed`} plus `blockers[]` / `review_items[]` and a
+per-finding `contribution_rules[]` audit. **This is the only release gate.**
+`summary.status` is the legacy baseline-blind signal preserved for v0.7 callers —
+a baseline-matched critical produces `summary.status = "release_blockers_detected"`
+yet `release_decision.decision = "review_required"` (intentional divergence). New
+consumers read `release_decision.decision`; `merge_verdict` in `verifier.json` is
+a deterministic projection of it.
 
 ---
 
@@ -150,7 +199,7 @@ Pydantic model used by `list-checks` / `explain`. Plugins attach a `CheckMetadat
 
 The most heuristic-laden module. Critical implementation notes:
 
-- **Tokenized keyword matching.** v0.2 uses `re.findall(r"[a-z]+", text.lower())` to split names/descriptions/scopes into word tokens, then intersects with module-level keyword sets. This avoids substring false positives (`"deploy"` matches the standalone token but not the substring inside `"deployments"`).
+- **Tokenized keyword matching.** Names/descriptions/scopes are split into word tokens (`re.findall(r"[a-z]+", text.lower())`) then intersected with module-level keyword sets. This avoids substring false positives (`"deploy"` matches the standalone token but not the substring inside `"deployments"`).
 - **Source-typed gating.** The keyword classifier runs only for `openai_api` and `sdk_function` source types. OpenAPI-derived tools get `read_only` / `write` directly from HTTP method.
 - **SDK preview safety net.** SDK functions whose tokens include `preview` and have no HTTP method get `read_only` at HIGH confidence and are exempted from the keyword classifier — this is what protects fixture tools like `send_email_preview` from being tagged as external_write.
 - **GET → read_only at HIGH.** Any GET endpoint with no write hint gets `read_only` at HIGH confidence so `is_effectively_read_only` short-circuits policy/scope checks. The exception is GETs that pick up a `destructive` tag from operationId tokens (e.g. `*_destroy_with_associated_resources`) — those still flow through.
@@ -175,7 +224,7 @@ def finding_fingerprint(finding: Finding) -> str:
     return f"fp_{digest}"
 ```
 
-`_canonicalize_for_fingerprint` recursively sorts dict keys, sorts list items by JSON representation, and **excludes** the `default_severity` key (the audit field that records pre-override severity). This last detail is what makes `severity_overrides` safe to apply before or after `assign_finding_ids` — a question that surfaced in the v0.2 review pass.
+`_canonicalize_for_fingerprint` recursively sorts dict keys, sorts list items by JSON representation, and **excludes** two evidence keys: `default_severity` (the pre-override severity audit field, so `severity_overrides` are safe to apply before or after `assign_finding_ids`) and `source_provenance` (so adding local HITL provenance does not rotate existing baselines or suppressions). Note that since v0.18 the **public** `findings[].fingerprint` is computed from *redacted* evidence, so a finding whose identity evidence contains a recognized secret pattern gets a different public fingerprint than pre-v0.18 — `--baseline` scans check the legacy raw fingerprint in memory so old baselines keep matching until you re-run `baseline save`.
 
 When two findings collide (same fingerprint), `assign_finding_ids` adds an 8-char content-derived discriminator built from `agent_id`, `category`, `confidence`, `recommendation`, `source`, `title`, `tool_id`, `tool_name`. The result is **order-independent** — running the same checks in a different order produces the same `id` for each finding.
 
@@ -214,19 +263,19 @@ See [Trust Model § Verifying these claims](Trust-Model#verifying-these-claims).
 git clone https://github.com/ThreeMoonsLab/agents-shipgate.git
 cd agents-shipgate
 python -m pip install -e ".[dev]"
-python -m pytest                           # 125 tests
-python -m pytest tests/test_risk_hints.py  # tokenization invariants
-python -m pytest tests/test_plugins.py     # plugin loader contract
-python -m ruff check .                     # lint
+python -m pytest                                  # full suite
+python -m pytest tests/test_risk_hints.py         # tokenization invariants
+python -m pytest tests/test_adapter_static_only.py  # trust-model invariant lint
+python -m pytest tests/test_fixture_no_import.py  # per-adapter no-import proof
+python -m ruff check .                            # lint
 ```
 
-CI pins:
-- pytest with `--cov-fail-under=75` (`.github/workflows/ci.yml`)
-- Ruff rules `["E4", "E7", "E9", "F", "I", "B", "UP"]` with `B008` ignored (Typer defaults)
-- `pip-audit` for dependency vulnerabilities
-- `cyclonedx-py` for SBOM generation
-
-Releases are signed with sigstore and published via PyPI Trusted Publishing (`.github/workflows/release.yml`).
+CI runs the **Trust-model invariant lint** (`test_adapter_static_only.py`) as a
+dedicated step before the main suite, so any regression in the no-execute /
+no-import property is visible at the top of the logs. CI also pins coverage,
+Ruff lint, `pip-audit` for dependency vulnerabilities, and `cyclonedx-py` for
+SBOM generation. Releases are signed with sigstore and published via PyPI Trusted
+Publishing (`.github/workflows/release.yml`).
 
 ---
 
@@ -234,11 +283,11 @@ Releases are signed with sigstore and published via PyPI Trusted Publishing (`.g
 
 | You're adding… | File / pattern |
 |---|---|
-| A new check | `src/agents_shipgate/checks/{name}.py` with a `run(context)` function. Add to `BUILTIN_CHECKS` in `registry.py`. Add a `CHECK_METADATA` entry. Add a test under `tests/`. |
-| A new risk-hint heuristic | Extend `_add_automatic_hints` in `risk_hints.py`. Add tests in `tests/test_risk_hints.py` covering both true positives and the edge case that motivated it. |
-| A new input loader | `src/agents_shipgate/inputs/{name}.py` with a `load_*_tools(source, base_dir) -> LoadedToolSource`. Wire into `cli/scan.py:_load_sources`. Use `resolve_input_path` for paths. |
-| A new manifest field | `src/agents_shipgate/config/schema.py`. The typo suggester picks it up automatically (no list update needed). Bump the manifest schema version if it's a breaking change. |
-| A new CLI command | `cli/main.py`. Each top-level command is a `@app.command()`. Errors → `ConfigError` (exit 2), `InputParseError` (exit 3), `AgentsShipgateError` (exit 4). |
+| A new check | Code in `src/agents_shipgate/checks/<category>.py` plus a `BUILTIN_CHECKS` entry in `checks/registry.py`. Add metadata to `docs/checks/<category>.yaml` (loaded into `CHECK_METADATA` at registry-import time by `checks._metadata_loader`), a test under `tests/`, and a row in `docs/checks.md`. Then regenerate `docs/checks.json` with `python scripts/generate_schemas.py`. Never change a check ID after it ships — only add new ones. Use the `tool_finding`/`agent_finding` helpers so `provenance_kind` is set. |
+| A new risk-hint heuristic | Extend the automatic-hint pass in `risk_hints.py`. Add tests in `tests/test_risk_hints.py` covering both true positives and the edge case that motivated it. |
+| A new input loader / adapter | `src/agents_shipgate/inputs/{name}.py` returning a loaded source; for third-party distribution, implement the `ToolSourceAdapter` Protocol and register under the `agents_shipgate.adapters` entry-point group. Use `resolve_input_path` for paths. Start from `docs/framework-adapter-checklist.md`; adapters must be static-by-default (no user-code import, no network, no agent execution). |
+| A new manifest field | `src/agents_shipgate/schemas/manifest/`. The typo suggester picks it up automatically (no list update needed). Bump the manifest schema version only for a breaking grammar change. |
+| A new CLI command | Register it in `cli/main.py` (per-command registrars live in `cli/_register_*.py`). Errors → `ConfigError` (exit 2), `InputParseError` (exit 3), `AgentsShipgateError` (exit 4). Add a `--json` form and a `next_action` payload for agent mode. |
 
 ---
 
@@ -249,6 +298,7 @@ See [ROADMAP.md](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/ROAD
 - **Split `SHIP-API-OPERATIONAL-READINESS`** into atomic check IDs (currently bundles retry, timeout, test cases, output schemas, traces).
 - **Strict mode default fails only on `critical`** — discussion ongoing about whether `[critical, high]` should be the implicit default.
 - **Baselines include `created_at`** and aren't byte-idempotent across runs — a content-only mode would improve git diffs.
-- **Top-level `check_severity_overrides`** is an alias for the nested `checks.severity_overrides`. Pick one and deprecate the other.
 
-Open issues with the `architecture` label discuss these in detail.
+(The legacy top-level `check_severity_overrides` alias was **removed in v0.4** —
+overrides live under `checks.severity_overrides` only.) Open issues with the
+`architecture` label discuss these in detail.

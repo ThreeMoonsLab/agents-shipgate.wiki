@@ -7,14 +7,24 @@ Common errors, their root causes, and the fastest way out. Cross-referenced to r
 ## Exit codes
 
 ```
-0    Scan completed (advisory pass, or strict pass with no fail_on hits)
+0    Pass (advisory mode, or strict mode with no fail_on hits)
 2    Config error  — manifest is missing, malformed, or has typos
 3    Input parse error — a tool source file is malformed, too large, or escapes the manifest dir
-4    Other AgentsShipgateError
-20   Strict-mode gate failure — at least one unsuppressed finding hit ci.fail_on
+4    Other AgentsShipgateError (also: --strict-plugins on a plugin/adapter failure)
+6    Baseline integrity failure — `agents-shipgate baseline verify --strict` detected SHIP-BASELINE-INTEGRITY-MISMATCH
+20   Strict-mode gate failure — ≥1 unsuppressed finding hit ci.fail_on, or ≥1 active unbaselined finding set blocks_release
 ```
 
-Anything else is an unhandled exception — please file a bug. Run with `--verbose` to surface the traceback.
+Exit code `6` is emitted **only** by the standalone `baseline verify` command;
+`scan`/`verify` always use `20` for gate failure. Anything else is an unhandled
+exception — please file a bug. Run with `--verbose` to surface the traceback.
+
+> **Reading the result, not the exit code.** The release gate is
+> `agents-shipgate-reports/report.json` → `release_decision.decision`
+> (`blocked | review_required | insufficient_evidence | passed`), not the exit
+> code. In advisory mode (the default) the process exits `0` even when the
+> decision is `blocked`. Lead with the decision; treat the exit code as the
+> CI fail signal only.
 
 ---
 
@@ -44,7 +54,7 @@ The manifest is validated strictly. Typo suggestions are derived programmaticall
 Config error: Unsupported manifest version '0.2'; this Agents Shipgate build supports version '0.1'.
 ```
 
-The schema is `version: "0.1"` even on the v0.2.0 release of the tool. The two versions are independent — the manifest schema bumps separately when there's a breaking change to the YAML grammar.
+The manifest schema is `version: "0.1"` even though the CLI is at `v0.10.0` and the report schema is at `v0.22`. The three counters are independent — the manifest grammar bumps on its own deprecation cycle. Keep `version: "0.1"` in `shipgate.yaml`.
 
 ### `Input path '...' resolves outside manifest directory`
 
@@ -53,14 +63,14 @@ Input parsing error: Input path '../../shared/openapi.yaml' resolves outside man
 /home/me/shared/openapi.yaml
 ```
 
-A path under `tool_sources[].path` (or any `openai_api.*.path`) escaped the manifest's directory. This is a **v0.2 hardening** — out-of-tree paths are now rejected. Three workarounds:
+A path under `tool_sources[].path` (or any `openai_api.*.path`, `anthropic.*.path`, etc.) escaped the manifest's directory. Out-of-tree paths are rejected by containment (exit 3). Three workarounds:
 
 1. **Move** the spec inside the manifest tree.
 2. **Symlink** it: `ln -s ../shared/openapi.yaml openapi.yaml` then point `path: openapi.yaml`.
 3. **Copy** it as part of CI prep:
    ```yaml
    - run: cp ../shared/openapi.yaml .
-   - uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+   - uses: ThreeMoonsLab/agents-shipgate@v0.10.0
    ```
 
 ### `Input file too large: … is X bytes; maximum is 10485760 bytes`
@@ -71,9 +81,65 @@ The 10 MB limit is per file and intentional. If your OpenAPI spec is genuinely l
 
 OpenAPI specs with deeply nested or pathological `$ref` cycles will trip the schema-resolver bounds (`MAX_SCHEMA_RESOLVE_DEPTH=32`, `MAX_SCHEMA_RESOLVE_NODES=5000`). The truncated branch is annotated with `x-agents-shipgate-resolution-truncated: max_depth` or `max_nodes` rather than crashing — but if you see a `RecursionError` reach the CLI, the spec is genuinely deeper than the bounds. File an issue with the spec.
 
-### `Unsupported report format(s): pdf`
+### `Unsupported report format(s): …`
 
-Only `markdown` and `json` are supported today. If you want HTML/PDF, generate from `report.json` with your tool of choice (we recommend `pandoc` for HTML).
+The report (`--format`) supports `markdown`, `json`, and `sarif`. HTML and PDF
+are **packet** formats, not report formats — request them through the Release
+Evidence Packet instead:
+
+```bash
+agents-shipgate scan -c shipgate.yaml --packet-format md,json,html
+pipx install 'agents-shipgate[pdf]'                         # adds packet.pdf
+agents-shipgate scan -c shipgate.yaml --packet-format md,json,html,pdf
+# Re-render from an existing packet at full fidelity:
+agents-shipgate evidence-packet --from agents-shipgate-reports/packet.json --format html,pdf
+```
+
+The packet lands at `agents-shipgate-reports/packet.{md,json,html}` (plus
+`packet.pdf` with the `[pdf]` extras). `packet.pdf` requires `weasyprint` via the
+optional extras.
+
+---
+
+## Agent-mode structured errors
+
+When you set `AGENTS_SHIPGATE_AGENT_MODE=1`, every error prints a structured JSON
+line on **stderr** with an `error` kind plus `next_action` (single string,
+back-compat) and `next_actions` (ranked list). Pattern-match the `error` field
+instead of scraping the human message:
+
+```bash
+$ AGENTS_SHIPGATE_AGENT_MODE=1 agents-shipgate scan -c missing.yaml
+Config error: Config file not found: missing.yaml
+{"error": "config_error", "message": "...", "next_action": "agents-shipgate detect --workspace . --json", "next_actions": [{"kind": "command", "command": "agents-shipgate detect --workspace . --json", "why": "..."}]}
+```
+
+The full set of error kinds: `config_error`, `config_already_exists`,
+`input_parse_error`, `unknown_check_id`, `unknown_fingerprint`, `other_error`,
+`internal_error`, `malformed_patch`. `unknown_fingerprint` is emitted by
+`explain-finding` when the fingerprint matches no entry in the supplied report
+(the payload includes a close-match `suggestion` when one exists). The
+machine-readable catalog — exit codes, causes, per-kind fields, recovery hints —
+lives at [`docs/errors.json`](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/docs/errors.json).
+
+`config_error` splits two ways in agent mode: a **missing** manifest routes to
+`agents-shipgate detect … --json` (then `init --write`); an **invalid** manifest
+(bad YAML, schema failure, unsupported version) routes to `edit <path>` — do
+**not** re-run `init`, which refuses to overwrite an existing file.
+
+Three read-only JSON diagnostics help you triage without a full scan:
+
+```bash
+agents-shipgate doctor --json        # resolves tool_sources; reports unresolved_sources[]
+agents-shipgate contract --json      # installed CLI contract: schema versions + gating signal
+agents-shipgate self-check --json    # returns {"ready": true} when the install is healthy
+```
+
+`doctor --json` exits **0** even when a required `tool_sources[].path` is missing
+or escapes the manifest dir — it reports a `SHIP-DIAG-MISSING-SOURCE-FILE`
+diagnostic and an `unresolved_sources[]` field so an agent can route to a fix.
+(`doctor` without `--json` exits 3 to preserve loud failure for humans; `scan`
+always raises `InputParseError` (exit 3) on missing sources.)
 
 ---
 
@@ -81,7 +147,7 @@ Only `markdown` and `json` are supported today. If you want HTML/PDF, generate f
 
 ### "Why is this GET tool flagged for missing approval?"
 
-As of v0.2, GETs without write hints are tagged `read_only` at HIGH confidence and short-circuited from policy checks. The remaining cases that fire are typically:
+GETs without write hints are tagged `read_only` at HIGH confidence and short-circuited from policy checks. The remaining cases that fire are typically:
 
 - **The operationId contains a destructive keyword** (e.g. `get_v2_*_destroy_with_associated_resources`). The `destroy` token correctly maps to the `destructive` tag. Suppress per-tool with `checks.ignore` or use `risk_overrides.tools.{tool}.remove_tags: [destructive]` to override the heuristic.
 - **The OpenAPI method isn't `GET`.** Some specs use `x-agents-shipgate.httpMethod` or other annotations to indicate a method that contradicts the actual REST verb. Inspect the tool in `report.json`'s `tool_inventory`.
@@ -108,11 +174,14 @@ It does NOT detect:
 - Factory functions like `make_tool(...)`
 - `Tool.from_fn(...)` constructions
 
-For higher-confidence inventory, declare those tools through MCP exports or OpenAPI. See [Real-World Examples § OpenAI Agents SDK](Real-World-Examples#openai-agents-sdk-customer_service).
+For higher-confidence inventory, declare those tools through MCP exports or OpenAPI. See [Real-World Examples § OpenAI Agents SDK](Real-World-Examples#openai-agents-sdk--customer_service).
 
 ### "My description was set via `description_override` but flagged missing"
 
-This was a v0.2 bug; fixed. Update to the latest 0.2.x and re-run.
+The OpenAI Agents SDK extractor reads `name_override` / `description_override`
+from decorator kwargs (it does not fall back to the docstring when the override
+is present). If you still see this on a current build, file a false-positive
+issue with the minimal decorator — it's a bug.
 
 ### "False positive that I can't override with risk_overrides"
 
@@ -121,10 +190,6 @@ This was a v0.2 bug; fixed. Update to the latest 0.2.x and re-run.
 ---
 
 ## CI integration issues
-
-### `--no-plugins` flag rejected on older shipgate
-
-`--no-plugins` was added in 0.2.0. If you're pinned to 0.1.x in CI, upgrade or use `AGENTS_SHIPGATE_ENABLE_PLUGINS=` (empty value) on the run step instead.
 
 ### Action runs but PR comment doesn't appear
 

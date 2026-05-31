@@ -9,7 +9,7 @@ Patterns for running Agents Shipgate in CI. The default mode is **advisory** —
 ### Minimum: advisory PR comment
 
 ```yaml
-# .github/workflows/shipgate.yml
+# .github/workflows/agents-shipgate.yml
 name: Agents Shipgate
 on: pull_request
 permissions:
@@ -20,15 +20,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+        with:
+          fetch-depth: 0          # so verify can diff against the PR base
+      - uses: ThreeMoonsLab/agents-shipgate@v0.10.0
         with:
           ci_mode: advisory
+          diff_base: target        # enrich with the PR base/head diff
           pr_comment: 'true'
 ```
 
 What you get on every PR:
 - A "Agents Shipgate" comment summarizing critical/high/medium counts and top three findings
-- A workflow artifact `agents-shipgate-report` with `report.md` and `report.json`
+- A workflow artifact with `report.{md,json,sarif}` and the Release Evidence Packet `packet.{md,json,html}`
 - A markdown step summary in the Actions UI
 
 The job exits `0` regardless of findings.
@@ -36,7 +39,7 @@ The job exits `0` regardless of findings.
 ### Strict on critical, advisory on the rest
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
     ci_mode: strict
     fail_on: critical
@@ -56,7 +59,7 @@ git add .agents-shipgate/baseline.json && git commit -m "Baseline shipgate findi
 ```
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
     ci_mode: strict
     fail_on: critical,high
@@ -70,7 +73,7 @@ See [Baseline Workflow](Baseline-Workflow) for the full pattern.
 If your monorepo has several `shipgate.yaml` files (one per agent), the action accepts a workspace root:
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
     config: '**/shipgate.yaml'
     ci_mode: advisory
@@ -79,7 +82,7 @@ If your monorepo has several `shipgate.yaml` files (one per agent), the action a
 Or invoke the CLI directly for richer control:
 
 ```yaml
-      - run: pipx install agents-shipgate==0.2.0
+      - run: pipx install agents-shipgate==0.10.0
       - run: |
           agents-shipgate scan \
             --workspace . \
@@ -94,9 +97,9 @@ If one manifest has a parse error, the rest still scan; the highest exit code wi
 For reproducible CI, pin both the action and the underlying CLI version:
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
-    shipgate_version: '0.2.0'   # forces the action to install this exact PyPI version
+    shipgate_version: '0.10.0'   # forces the action to install this exact PyPI version
 ```
 
 When `shipgate_version` is empty, the action installs the CLI from the action source — convenient on `@main`, less reproducible.
@@ -113,7 +116,7 @@ shipgate:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
-    - pip install --quiet agents-shipgate==0.2.0
+    - pip install --quiet agents-shipgate==0.10.0
     - agents-shipgate scan -c shipgate.yaml --ci-mode advisory
   artifacts:
     when: always
@@ -137,7 +140,7 @@ jobs:
       - image: cimg/python:3.12
     steps:
       - checkout
-      - run: pip install --quiet agents-shipgate==0.2.0
+      - run: pip install --quiet agents-shipgate==0.10.0
       - run: agents-shipgate scan -c shipgate.yaml --ci-mode advisory
       - store_artifacts:
           path: agents-shipgate-reports
@@ -157,7 +160,7 @@ pipeline {
   stages {
     stage('Shipgate') {
       steps {
-        sh 'pip install --quiet agents-shipgate==0.2.0'
+        sh 'pip install --quiet agents-shipgate==0.10.0'
         sh 'agents-shipgate scan -c shipgate.yaml --ci-mode advisory'
       }
       post {
@@ -192,20 +195,26 @@ The action exposes these outputs you can wire into downstream steps:
 
 | Output | Example | Notes |
 |---|---|---|
-| `status` | `release_blockers_detected` | One of `release_blockers_detected`, `warnings_detected`, `human_review_recommended`, `no_release_blockers_detected` |
+| `decision` | `blocked` | `release_decision.decision` — the release gate (`blocked`/`review_required`/`insufficient_evidence`/`passed`). **Prefer this.** |
+| `merge_verdict` | `blocked` | Verifier projection of the decision for the ongoing-PR flow |
+| `can_merge_without_human` | `false` | True only when no human-review signal is present |
 | `critical_count` | `2` | Unsuppressed only |
 | `high_count` | `13` | |
 | `medium_count` | `1` | |
 | `baseline_new_count` | `0` | When a baseline is applied |
+| `ci_would_fail` | `true` | Whether the configured fail policy would fail CI |
 | `report_json` | `agents-shipgate-reports/report.json` | Path |
 | `report_markdown` | `agents-shipgate-reports/report.md` | Path |
+| `report_sarif` | `agents-shipgate-reports/report.sarif` | Path |
+| `verifier_json` | `agents-shipgate-reports/verifier.json` | Path (verify flow) |
+| `status` | `release_blockers_detected` | **Legacy / baseline-blind** — kept for v0.7 callers; prefer `decision`. |
 | `exit_code` | `20` | Exact CLI exit code, even on advisory runs |
 
 Example: post a Slack alert only when criticals appeared:
 
 ```yaml
       - id: scan
-        uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+        uses: ThreeMoonsLab/agents-shipgate@v0.10.0
       - if: steps.scan.outputs.critical_count != '0'
         run: |
           curl -X POST -H 'Content-type: application/json' \

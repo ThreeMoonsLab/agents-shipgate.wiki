@@ -103,18 +103,24 @@ run.AGENTS_SHIPGATE_METADATA = CheckMetadata(
 name = "acme-shipgate-checks"
 version = "1.2.3"
 requires-python = ">=3.12"
-dependencies = ["agents-shipgate>=0.2,<0.3"]
+dependencies = ["agents-shipgate>=0.10,<0.11"]
 
 [project.entry-points."agents_shipgate.checks"]
 compliance = "acme_shipgate_checks.compliance:run"
 ```
 
-The entry point group is **`agents_shipgate.checks`**. The entry-point name (`compliance` here) is for human inspection — the actual check ID is whatever your `AGENTS_SHIPGATE_METADATA.id` declares.
+The entry point group is **`agents_shipgate.checks`**. The entry-point name (`compliance` here) is for human inspection — the actual check ID is whatever your `AGENTS_SHIPGATE_METADATA.id` (or `check_id`; the v0.17 alias) declares.
+
+> Custom **adapters** (new `tool_sources[].type` source families) are a separate
+> extension point: register a class satisfying the `ToolSourceAdapter` Protocol
+> under the `agents_shipgate.adapters` entry-point group. Same opt-in env var
+> and `--no-plugins` kill switch as check plugins. See
+> [`docs/framework-adapter-checklist.md`](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/docs/framework-adapter-checklist.md).
 
 Install in the same environment as `agents-shipgate`:
 
 ```bash
-pip install agents-shipgate==0.2.0 acme-shipgate-checks==1.2.3
+pip install agents-shipgate==0.10.0 acme-shipgate-checks==1.2.3
 ```
 
 ---
@@ -145,7 +151,7 @@ agents-shipgate explain --no-plugins SHIP-POLICY-APPROVAL-MISSING
 The action exposes the same:
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
     no_plugins: 'true'
 ```
@@ -172,6 +178,35 @@ The Markdown report includes a "Loaded Plugins" section with the same data. Rele
 
 ---
 
+## Plugin validation (load-time gates)
+
+Every entry point is checked against five load-time gates before it is allowed to
+run. The result is recorded in `loaded_plugins[].validation_status` (one of
+`valid | load_failed | bad_signature | bad_metadata | dynamic_default_not_supported | id_collision | bad_floor`) — invalid plugins still appear in the array (with `check_id: null` when they failed before metadata parsing) so reviewers can see what was skipped without reading scanner logs:
+
+1. **load** — `entry_point.load()` must not raise.
+2. **signature** — the loaded object must be callable and accept exactly one required positional parameter (`ScanContext`); extra defaulted/keyword-only params are fine.
+3. **metadata** — `AGENTS_SHIPGATE_METADATA` must be present and parse as `CheckMetadata`. Both `id` and `check_id` are accepted as the identifier key (v0.17 alias); prefer `check_id` for symmetry with `Finding.check_id`.
+4. **id_collision** — your check ID must not shadow a built-in (including legacy aliases) or a previously-registered plugin.
+5. **bad_floor** — `floor_severity` must not exceed `default_severity` on the same metadata block.
+
+At **runtime**, Shipgate additionally drops any finding whose `Finding.check_id`
+does not match your declared `id`/`check_id` (the check_id-smuggling guard),
+drops non-`Finding` items, and captures any exception raised during your plugin
+call into `loaded_plugins[].runtime_errors`. The scan continues regardless.
+
+`--strict-plugins` elevates **any** non-`valid` plugin row or non-empty
+`runtime_errors` (and, v0.20+, the same for third-party adapters) to exit code
+**4**. Default behavior is lenient — failures are recorded and the scan proceeds.
+
+> **Plugins cannot declare `dynamic_default=True`.** Dynamic-severity checks
+> (whose emitted severity depends on manifest values) must wire into the core
+> `dynamic_defaults` aggregator, which plugins have no path into — so the
+> validation pipeline rejects them with `dynamic_default_not_supported`. Declare
+> a fixed `default_severity` (plus an optional `floor_severity`) instead.
+
+---
+
 ## Authoring guidelines
 
 ### Use existing risk-hint helpers
@@ -188,7 +223,7 @@ from agents_shipgate.core.risk_hints import (
 )
 ```
 
-These guard you against substring false positives that the built-in classifier already addresses (v0.2 tokenizes everything).
+These guard you against substring false positives that the built-in classifier already addresses (it tokenizes names/descriptions/scopes rather than substring-matching).
 
 ### Filter early
 
@@ -237,10 +272,15 @@ Pin expected findings in your own test suite so manifest schema changes upstream
 
 | Shipgate version | What it guarantees for plugins |
 |---|---|
-| `>=0.2,<0.3` | The contracts above are stable. `ScanContext`, `Finding`, `CheckMetadata`, and the `tool_finding`/`agent_finding` helpers will not change in a breaking way within `0.2.x`. |
-| `>=0.3` | Likely additive: new context fields, new finding fields. Breaking changes will be flagged in release notes. |
+| `>=0.10,<0.11` | The contracts above are stable. `ScanContext`, `Finding`, `CheckMetadata`, and the `tool_finding`/`agent_finding` helpers will not change in a breaking way within the pinned minor. |
+| Next minor | Likely additive: new context fields, new finding fields. Breaking changes are flagged in release notes. |
 
-Pin shipgate carefully in your plugin's `pyproject.toml`. The runtime ABI is the public Pydantic models; field changes will surface as `ValidationError` at import time.
+Pin shipgate carefully in your plugin's `pyproject.toml`. The runtime ABI is the
+public Pydantic models under `agents_shipgate.schemas.*` (and the
+`agents_shipgate.core.context`/`agents_shipgate.checks.base` import paths used
+above); field changes surface as `ValidationError` at import time. Do **not**
+import from other internal `agents_shipgate.core.*` modules — those are not a
+stable consumer API.
 
 ---
 

@@ -14,7 +14,7 @@ Verify:
 
 ```bash
 agents-shipgate --version
-# Agents Shipgate 0.2.0
+# prints the installed version
 ```
 
 ## 2. Generate a starter manifest
@@ -25,7 +25,7 @@ Run from the root of your repo:
 agents-shipgate init --workspace . --write
 ```
 
-`init` walks the workspace, detects MCP / OpenAPI / OpenAI API artifacts (look for `tools/*.json`, `*openapi*.yaml`, `prompts/*.md`, etc.), and writes a `shipgate.yaml` skeleton with `CHANGE_ME` markers for things it can't infer (declared purpose, ownership, policies).
+`init` walks the workspace, detects MCP, OpenAPI, OpenAI Agents SDK, Anthropic, Google ADK, LangChain/LangGraph, CrewAI, OpenAI API, Codex plugin, and n8n artifacts (look for `tools/*.json`, `*openapi*.yaml`, `.codex-plugin/`, `prompts/*.md`, etc.), and writes a `shipgate.yaml` skeleton with `CHANGE_ME` markers for things it can't infer (declared purpose, ownership, policies).
 
 If you have nothing to detect, copy this minimal manifest:
 
@@ -54,17 +54,31 @@ agents-shipgate scan -c shipgate.yaml
 You should see a summary, top findings, and `agents-shipgate-reports/report.md` + `report.json` written to disk.
 
 ```
-Status: warnings_detected
+Decision: review_required          # release_decision.decision — the release gate
 Critical: 0  High: 3  Medium: 5
-Human review: recommended
 Top findings:
   - SHIP-AUTH-MISSING-SCOPE: write_record lacks declared auth scopes
   - SHIP-DOC-MISSING-DESCRIPTION: legacy_action has a missing or too-short description
   - ...
 Reports:
-  - agents-shipgate-reports/report.md
-  - agents-shipgate-reports/report.json
+  - agents-shipgate-reports/report.{md,json,sarif}
+  - agents-shipgate-reports/packet.{md,json,html}
 ```
+
+### The core loop: verify before merge
+
+`scan` is the one-shot review. For an ongoing change, run the deterministic
+verifier on the diff before you merge — it returns a merge verdict:
+
+```bash
+agents-shipgate verify --base origin/main --head HEAD \
+  --config shipgate.yaml --ci-mode advisory --format json
+```
+
+Read `agents-shipgate-reports/report.json` → `release_decision.decision`
+(`blocked | review_required | insufficient_evidence | passed`) — that is the
+merge gate. Omit `--base`/`--head` for local, uncommitted work so your
+working-tree edits are scanned instead.
 
 ## 4. Try it on a real public API
 
@@ -94,11 +108,11 @@ EOF
 agents-shipgate scan -c shipgate.yaml
 ```
 
-You'll see ~140 critical findings — every destructive endpoint missing a policy entry. See [Real-World Examples](Real-World-Examples) for the full walkthrough.
+You'll see hundreds of findings — every destructive endpoint missing a policy entry. See [Real-World Examples](Real-World-Examples) for the full walkthrough.
 
 ## 5. Wire it into CI
 
-Drop this into `.github/workflows/shipgate.yml`:
+Drop this into `.github/workflows/agents-shipgate.yml`:
 
 ```yaml
 name: Agents Shipgate
@@ -111,9 +125,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+        with:
+          fetch-depth: 0          # so verify can diff against the PR base
+      - uses: ThreeMoonsLab/agents-shipgate@v0.10.0
         with:
           ci_mode: advisory
+          diff_base: target        # enrich with the PR base/head diff
           pr_comment: 'true'
 ```
 

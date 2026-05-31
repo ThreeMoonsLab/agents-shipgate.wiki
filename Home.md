@@ -22,7 +22,7 @@ agents-shipgate scan -c shipgate.yaml
 | Understand the model | [Concepts](Concepts) |
 | See it on real public APIs | [Real-World Examples](Real-World-Examples) |
 | Write a `shipgate.yaml` | [Manifest Reference](Manifest-Reference) |
-| Browse the 28-check catalog | [Check Catalog](Check-Catalog) |
+| Browse the 80+ check catalog | [Check Catalog](Check-Catalog) |
 | Wire it into your CI | [CI Recipes](CI-Recipes) |
 | Track findings over time | [Baseline Workflow](Baseline-Workflow) |
 | Understand the trust posture | [Trust Model](Trust-Model) |
@@ -35,7 +35,7 @@ agents-shipgate scan -c shipgate.yaml
 
 ## What it catches
 
-A v0.4.x scan against [DigitalOcean's public OpenAPI](Real-World-Examples#digitalocean-public-api) (~600 endpoints) produces **142 critical, 659 high, 609 medium** findings — most flagging missing approval policies on destructive operations. Against the [Twilio Messaging API](Real-World-Examples#twilio-messaging-api) configured with a *read-only* declared purpose, it correctly flags all 10 `Delete*` operations as scope contradictions. Against the canonical [OpenAI Agents SDK customer_service example](Real-World-Examples#openai-agents-sdk), it picks up `update_seat` as a write tool from name alone — without importing the file. Against the [Anthropic cookbook customer service agent](Real-World-Examples#anthropic-cookbook--customer-service-agent), it flags `cancel_order` as a critical missing-approval finding before the pattern reaches production.
+A scan against [DigitalOcean's public OpenAPI](Real-World-Examples#digitalocean-public-api) (~600 endpoints) surfaces hundreds of findings — most flagging missing approval policies on destructive operations. Against the [Twilio Messaging API](Real-World-Examples#twilio-messaging-api) configured with a *read-only* declared purpose, it flags every `Delete*` operation as a scope contradiction. Against the canonical [OpenAI Agents SDK customer_service example](Real-World-Examples#openai-agents-sdk--customer_service), it picks up `update_seat` as a write tool from name alone — without importing the file. Against the [Anthropic cookbook customer service agent](Real-World-Examples#anthropic-cookbook--customer-service-agent), it flags `cancel_order` as a critical missing-approval finding before the pattern reaches production.
 
 ## What it is not
 

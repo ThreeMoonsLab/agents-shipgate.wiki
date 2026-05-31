@@ -2,6 +2,14 @@
 
 Track findings over time. The pattern: **save a baseline today, fail CI only on new findings**, fix at your own pace.
 
+Baselines are the accepted-debt layer underneath the verify-first merge gate. On
+a PR, `agents-shipgate verify` runs the deterministic gate on the diff and a
+baseline-matched finding lands in `release_decision.review_items` (accepted
+debt), not `release_decision.blockers` — so prior debt doesn't block the merge
+while genuinely new risk still does. The release gate is always
+`agents-shipgate-reports/report.json` → `release_decision.decision`
+(`blocked | review_required | insufficient_evidence | passed`).
+
 ---
 
 ## Why baselines
@@ -32,11 +40,11 @@ git add .agents-shipgate/baseline.json
 git commit -m "Baseline shipgate findings (147 critical, 663 high)"
 ```
 
-The baseline file is human-readable JSON:
+The baseline file is human-readable JSON (baseline schema `v0.5`):
 
 ```json
 {
-  "schema_version": "0.2",
+  "schema_version": "0.5",
   "project": { "name": "digitalocean-ops" },
   "agent": { "name": "do-ops-agent" },
   "created_at": "2026-04-26T14:18:09Z",
@@ -47,11 +55,26 @@ The baseline file is human-readable JSON:
       "check_id": "SHIP-POLICY-APPROVAL-MISSING",
       "tool_name": "delete_v2_droplets_droplet_id",
       "severity": "critical",
-      "title": "delete_v2_droplets_droplet_id lacks a declared approval policy"
+      "title": "delete_v2_droplets_droplet_id lacks a declared approval policy",
+      "provenance": {
+        "scanner_version": "0.10.0",
+        "run_id": "agents_shipgate_…",
+        "recorded_at": "2026-04-26T14:18:09Z",
+        "reason": null,
+        "expires": null
+      }
     }
   ]
 }
 ```
+
+Each `agents-shipgate baseline save` also appends one JSON line to
+`.agents-shipgate/baseline-audit.log` (a tamper-evident record of what joined the
+baseline and when). Commit both files together; reviewers can
+`git log .agents-shipgate/baseline-audit.log` to see when fingerprints were
+accepted. The `provenance` block is optional on the wire, so older v0.2–v0.4
+baselines still load — but legacy entries lacking provenance flag as
+`SHIP-BASELINE-INTEGRITY-MISMATCH` until re-stamped by re-running `baseline save`.
 
 ## Apply a baseline
 
@@ -116,7 +139,7 @@ If you find yourself baselining the same finding for months with no plan to fix 
 Add the baseline to your action invocation:
 
 ```yaml
-- uses: ThreeMoonsLab/agents-shipgate@v0.2.0
+- uses: ThreeMoonsLab/agents-shipgate@v0.10.0
   with:
     ci_mode: strict
     fail_on: critical,high
@@ -131,10 +154,39 @@ agents-shipgate scan -c shipgate.yaml \
   --baseline .agents-shipgate/baseline.json
 ```
 
-The action surfaces `baseline_new_count` as an output you can wire into Slack/email notifiers.
+The action surfaces `baseline_new_count`, `baseline_matched_count`, and
+`baseline_resolved_count` as outputs you can wire into Slack/email notifiers.
 
-## Limitations (v0.2)
+## Baseline integrity (v0.5+)
 
-- `--baseline-mode` accepts only `new-findings` today (the flag is hidden in CLI help). More modes (e.g. severity-floor diff) are tracked for v0.3.
+The baseline pairs with its `baseline-audit.log` to make casual or accidental
+edits observably wrong in review. `manifest.baseline.integrity_mode` controls
+what happens when `scan --baseline X` detects a mismatch:
+
+| Mode | Behavior |
+|---|---|
+| `off` | No integrity checks (back-compat escape hatch) |
+| `warn` (default) | Integrity findings emitted but `blocks_release: false` |
+| `strict` | `SHIP-BASELINE-INTEGRITY-MISMATCH` carries `blocks_release: true`; `agents-shipgate baseline verify --strict` exits **6** |
+
+Verify the baseline out of band with the dedicated command:
+
+```bash
+agents-shipgate baseline verify --baseline .agents-shipgate/baseline.json --strict --json
+```
+
+Exit code **6** (baseline integrity failure) is emitted **only** by
+`baseline verify --strict`; `scan` continues to use exit code `20` for strict-mode
+gate failure regardless of integrity mode. Integrity stable check IDs:
+`SHIP-BASELINE-INTEGRITY-MISMATCH` (critical — file-hash mismatch, missing/empty
+audit log, or legacy no-provenance entry), `SHIP-BASELINE-ENTRY-EXPIRED` (high —
+`provenance.expires` in the past), and `SHIP-BASELINE-ENTRY-STALE` (low —
+deprecated check ID or no longer fires). Integrity findings bypass
+`checks.ignore` and `checks.severity_overrides` — silencing tamper detection
+would defeat the property the audit log defends.
+
+## Limitations
+
+- `--baseline-mode` accepts only `new-findings` today. More modes (e.g. severity-floor diff) are tracked for future releases.
 - Resolved findings appear only as a count in the summary, not enumerated. Diff the baseline JSON in code review to see which fingerprints disappeared.
 - Multi-config workspace scans share a single baseline path. To use per-config baselines, run each scan separately.

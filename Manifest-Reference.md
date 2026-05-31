@@ -24,7 +24,7 @@ environment:
   target: production_like  # local | staging | production_like | production
 tool_sources:
   - id: refund_api
-    type: openapi          # mcp | openapi | openai_agents_sdk
+    type: openapi          # mcp | openapi | openai_agents_sdk | google_adk | langchain | crewai | codex_plugin (+ third-party adapters)
     path: openapi/refunds.yaml
     optional: false
 openai_api:                # optional, for OpenAI Agents API artifacts
@@ -62,8 +62,19 @@ ci:
   fail_on: [critical, high]
 output:
   directory: agents-shipgate-reports
-  formats: [markdown, json]
+  formats: [markdown, json, sarif]
 ```
+
+> This page covers manifest schema `version: "0.1"` — stable and unchanged
+> while the report schema has advanced to `v0.22`. The manifest grammar bumps
+> on its own deprecation cycle, independent of the CLI/package version
+> (`v0.10.0`) and the report schema. The same `shipgate.yaml` drives both the
+> one-shot `agents-shipgate scan` and the verify-first `agents-shipgate verify`
+> merge gate on a PR diff. Many additive top-level blocks exist beyond the
+> sections below (`google_adk`, `langchain`, `crewai`, `anthropic`, `n8n`,
+> `codex_plugins`, `action_surface`, `validation`, `human_ack`); see
+> [`docs/manifest-v0.1.md`](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/docs/manifest-v0.1.md)
+> for the complete reference.
 
 ---
 
@@ -115,8 +126,9 @@ Array. Each entry:
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `id` | string | **yes** | Stable identifier surfaced in reports |
-| `type` | `mcp` \| `openapi` \| `openai_agents_sdk` | **yes** | |
-| `path` | string | **yes** for mcp/openapi (the SDK type accepts a fallback `agent.sdk.entrypoint`) | Relative to the manifest directory; **must not escape it** (path traversal blocked at v0.2) |
+| `type` | string | **yes** | Built-in source types: `mcp`, `openapi`, `openai_agents_sdk`, `google_adk`, `langchain`, `crewai`, `codex_plugin`. The field is an open `str` (relaxed from a closed `Literal` in v0.20) so third-party adapters registered via the `agents_shipgate.adapters` entry-point group can declare custom source types. Unknown types fail at dispatch with a `ConfigError` (exit 2). `n8n`, `openai_api`, `anthropic`, and `validation` are **per-scan only** — declare them in their dedicated top-level blocks, not under `tool_sources` |
+| `path` | string | **yes** for most types (the SDK type accepts a fallback `agent.sdk.entrypoint`) | Relative to the manifest directory; **must not escape it** (path-traversal containment) |
+| `mode` | string | no | `codex_plugin` only: `package` (plugin root dir) or `marketplace` (`.agents/plugins/marketplace.json`) |
 | `trust` | string | no | Free-form |
 | `optional` | bool | no | If `true`, parse failures emit warnings instead of failing the scan |
 
@@ -217,9 +229,9 @@ checks:
     SHIP-DOC-MISSING-DESCRIPTION: high              # promote
 ```
 
-The override applies to every finding that check produces. The original severity is preserved in `evidence.default_severity` for audit. Severity overrides do **not** change a finding's fingerprint.
+The override applies to every finding that check produces. The original severity is preserved in `evidence.default_severity` for audit. Severity overrides do **not** change a finding's fingerprint. Every applied override is also recorded in the top-level `policy_audit.severity_overrides_applied[]` envelope (v0.17+).
 
-> **Note.** A top-level `check_severity_overrides` field is also accepted for backwards compatibility and wins on conflict with `checks.severity_overrides`. Prefer the nested form.
+> **Note.** The legacy top-level `check_severity_overrides` alias was **removed in v0.4**. Use the nested `checks.severity_overrides` form. Tier-crossing downgrades (e.g. `critical → low`) additionally require a matching `checks.acknowledge_overrides[]` entry (v0.17+); some checks declare a hard `floor_severity` that no override or acknowledgement can cross. Override entries also accept a rich form — `SHIP-XYZ: { severity, reason, expires }` — preferred for any release-critical override.
 
 ## `ci`
 
@@ -228,7 +240,7 @@ The override applies to every finding that check produces. The original severity
 | `mode` | `advisory` | `strict` exits `20` on findings matching `fail_on` |
 | `fail_on` | `null` (= `["critical"]` in strict mode, `[]` in advisory) | Override per repo |
 | `pr_comment` | `true` | Action consults its own input; manifest field is informational |
-| `annotations` | `false` | Reserved for future SARIF emit |
+| `annotations` | `false` | Informational; SARIF is emitted via `output.formats: [..., sarif]` or `--format` |
 | `upload_artifact` | `true` | Action consults its own input |
 
 ## `output`
@@ -236,10 +248,16 @@ The override applies to every finding that check produces. The original severity
 ```yaml
 output:
   directory: agents-shipgate-reports
-  formats: [markdown, json]            # subset of {markdown, json}
+  formats: [markdown, json, sarif]     # subset of {markdown, json, sarif}; default [markdown, json]
+  packet:
+    formats: [md, json, html]          # Release Evidence Packet; subset of {md, json, html, pdf}
 ```
 
-CLI flags `--out` and `--format` override these per invocation.
+CLI flags `--out`, `--format`, `--packet-format` (and `--no-packet`) override
+these per invocation. SARIF feeds GitHub code-scanning; the
+[Release Evidence Packet](Baseline-Workflow) (`packet.{md,json,html}`, plus
+`packet.pdf` with the `[pdf]` extras) is a reviewer-shaped artifact emitted
+alongside the report by default.
 
 ---
 

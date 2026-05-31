@@ -1,6 +1,8 @@
 # Check Catalog
 
-The 28 built-in checks, organized by category. Every check is deterministic, static, and exits cleanly on missing data. Default severities can be overridden per repo via [`checks.severity_overrides`](Manifest-Reference#checksseverity_overrides).
+Agents Shipgate ships **80+ built-in checks** across ~19 categories. Every check is deterministic, static, and exits cleanly on missing data. Default severities can be overridden per repo via [`checks.severity_overrides`](Manifest-Reference#checksseverity_overrides).
+
+This page curates the foundational categories. For the **complete, always-current list**, browse it from the CLI (below) or read [`docs/checks.md`](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/docs/checks.md).
 
 You can also browse the live catalog from the CLI:
 
@@ -9,6 +11,32 @@ agents-shipgate list-checks
 agents-shipgate list-checks --json
 agents-shipgate explain SHIP-POLICY-APPROVAL-MISSING
 ```
+
+## Categories at a glance
+
+| Category | Checks | Covers |
+|---|--:|---|
+| `inventory` | 4 | Enumerability, wildcard exposure, surface size, low-confidence production surfaces |
+| `schema` | 3 | Broad free-text params, missing numeric bounds, free-form output |
+| `auth` | 4 | Missing/broad scopes, scope-coverage gaps |
+| `scope` | 2 | Tools outside declared purpose, prohibited tools present |
+| `policy` | 2 | Missing approval / confirmation policies |
+| `side_effects` | 1 | Missing idempotency on risky writes |
+| `evidence` | 4 | HITL evidence: approval traces, override reasons, high-risk exclusions, promotion criteria |
+| `security` | 3 | Injection / secret / sensitive-data exposure in the surface |
+| `manifest` | 5 | Stale suppressions/policies/overrides, missing owners, unused scopes |
+| `baseline` | 3 | Baseline drift and integrity |
+| `documentation` | 1 | Missing / too-short descriptions |
+| `action_surface` | 11 | Base→head action-surface diff: new/removed actions, scope & effect escalations, removed controls |
+| `verify` | 6 | Verifier-cycle trust-root checks (`SHIP-VERIFY-*`) — policy/baseline/CI/instruction weakening routed to human review |
+| `api` | 11 | OpenAI API artifacts: schema strictness, structured output, prompt/tool scope, operational readiness |
+| `adk` | 6 | Google ADK extraction (dynamic toolsets, callbacks, eval coverage) |
+| `langchain` | 2 | LangChain / LangGraph dynamic tool surfaces |
+| `crewai` | 2 | CrewAI dynamic tool surfaces |
+| `codex_plugin` | 6 | Codex plugin packages & marketplaces |
+| `n8n` | 5 | n8n workflow tool surfaces and credential stubs |
+
+Counts move as checks are added; `agents-shipgate list-checks --json` is authoritative.
 
 ---
 
@@ -86,7 +114,7 @@ Suppressed findings (`checks.ignore` matched) keep their severity in the JSON re
 | `SHIP-API-PROMPT-TOOL-SCOPE-MISMATCH` | high (medium for missing approval language) | Prompt says "advise only" / "read-only" while write tools are enabled, OR high-risk tools lack approval/confirmation language in the prompt. |
 | `SHIP-API-OPERATIONAL-READINESS` | medium (high for retry+non-idempotent) | Missing retry policy, timeouts, simple test cases, or per-tool success/failure output schemas; or a trace sample shows a required-approval tool called without `approved: true`. |
 
-> Note: `SHIP-API-OPERATIONAL-READINESS` currently bundles several distinct conditions under one ID. Splitting into atomic IDs is on the v0.3 roadmap.
+> The `api` family has grown well beyond these four foundational checks — see *Categories at a glance* above, and run `agents-shipgate list-checks` or `agents-shipgate explain <ID>` for the full set.
 
 ## Manifest consistency
 

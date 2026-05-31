@@ -1,6 +1,23 @@
 # Real-World Examples
 
-Four reproducible scans against public production tool surfaces. Numbers below come from `agents-shipgate v0.4.x`. All sources are public; nothing in these scans makes a network call beyond fetching the spec file.
+Four reproducible scans against public production tool surfaces. All sources are
+public; nothing in these scans makes a network call beyond fetching the spec
+file — Agents Shipgate itself is static-by-default and never fetches.
+
+> **On the numbers.** The exact finding counts below were captured on an earlier
+> release and are illustrative of the *shape* of the result, not a current
+> golden. Severity totals shift as the 80+ built-in checks and their default
+> severities evolve. Re-run the setup to get current numbers for your version
+> (`agents-shipgate v0.10.0`, report schema `v0.22`); read
+> `release_decision.decision` first and treat per-severity counts as secondary.
+> The qualitative findings (which tools fire, and why) are stable.
+
+Each scan writes `agents-shipgate-reports/report.{md,json,sarif}` plus the
+reviewer-shaped Release Evidence Packet `packet.{md,json,html}`. The release gate
+is `report.json` → `release_decision.decision` ∈ {`blocked`, `review_required`,
+`insufficient_evidence`, `passed`}. On a PR, run `agents-shipgate verify` instead
+of `scan` to get the same decision projected into a `merge_verdict` plus a
+`pr-comment.md`.
 
 ---
 
@@ -51,11 +68,17 @@ agents-shipgate scan -c shipgate.yaml
 
 ### Result
 
-| Tools | Critical | High | Medium |
-|---:|---:|---:|---:|
-| 591 | **142** | **659** | **609** |
+**Decision: `blocked`** — a ~600-tool surface declared with a wildcard scope on a
+production target produces **hundreds of findings**, dominated by critical
+`SHIP-POLICY-APPROVAL-MISSING` blockers.
 
-**Top findings.** All 90 `delete_v2_*` operations + 27 `post_v2_*_cancel|create|deploy` + 21 `put_v2_*` are flagged as `SHIP-POLICY-APPROVAL-MISSING`. The wildcard scope fires `SHIP-AUTH-MANIFEST-BROAD-SCOPE`. Production target plus 591 tools fires `SHIP-INVENTORY-TOOL-SURFACE-TOO-LARGE`.
+**Top findings.** Every irreversible operation — the `delete_v2_*` deletes plus
+the `post_v2_*_cancel|create|deploy` and `put_v2_*` mutations — is flagged as
+`SHIP-POLICY-APPROVAL-MISSING`. The wildcard scope fires
+`SHIP-AUTH-MANIFEST-BROAD-SCOPE`. The production target plus a tool count in the
+hundreds fires `SHIP-INVENTORY-TOOL-SURFACE-TOO-LARGE`. The point of the scan is
+exactly this: it turns a 600-tool surface into a finite, deduplicated review
+list keyed by `release_decision.blockers`.
 
 **Representative finding (JSON):**
 
@@ -79,7 +102,7 @@ agents-shipgate scan -c shipgate.yaml
 
 **Why this matters.** With a single retry on a transient error, an LLM holding this tool surface plus a wildcard token could plausibly delete a production cluster. Shipgate flags every irreversible action missing a policy entry — turning a 600-tool surface into a finite review list.
 
-**Tuning down the noise.** The 3 remaining false-positive GETs (`get_v2_*_destroy_with_associated_resources`) are read-only status endpoints that contain the word `destroy` in their operationId. Suppress them with:
+**Tuning down the noise.** A handful of read-only GET endpoints (`get_v2_*_destroy_with_associated_resources`) contain the word `destroy` in their operationId and pick up the `destructive` tag from tokenization. Suppress them per-tool with:
 
 ```yaml
 checks:
@@ -130,11 +153,10 @@ ci:
 
 ### Result
 
-| Tools | Critical | High | Medium |
-|---:|---:|---:|---:|
-| 167 | **10** | **90** | **53** |
+**Decision: `blocked`** — the read-only declared purpose contradicts the spec's
+destructive `Delete*` operations, and every one of them lacks an approval policy.
 
-**All 10 criticals are `Delete*` operations on the DELETE method**:
+**The criticals are all `Delete*` operations on the DELETE method**, for example:
 
 ```
 DeleteAlphaSender              DeleteLinkshorteningMessagingService
@@ -144,7 +166,8 @@ DeleteDomainCertV4             DeleteShortCode
 DeleteTollfreeVerification     DeleteUsAppToPerson
 ```
 
-100% true-positive rate — every one is a real destructive operation.
+These are true positives — every one is a real destructive operation that a
+read-only service-account agent should not hold.
 
 **Why this matters.** A read-only service-account agent should never have these endpoints in its tool surface. Shipgate makes the contradiction explicit so the team merges either a narrower spec or an updated declared purpose — not both quietly diverging.
 
@@ -208,9 +231,11 @@ ci:
 
 ### Result
 
-| Tools | Critical | High | Medium |
-|---:|---:|---:|---:|
-| 2 | **0** | **2** | **2** |
+No critical approval-policy blockers here — the two tools are low-risk — so the
+decision routes to **human review** rather than `blocked`, driven by the
+high-severity scope gap and the low-confidence production-surface nudge. A
+two-tool surface is the opposite end of the spectrum from DigitalOcean, and the
+point is that the same engine handles both.
 
 **Tool inventory** (from `report.json`):
 
@@ -219,7 +244,7 @@ ci:
 | `faq_lookup_tool` | sdk_function | `read_only` | medium |
 | `update_seat` | sdk_function | `write` | medium |
 
-**Findings.**
+**Representative findings.**
 
 | Severity | Check | Tool | Why |
 |---|---|---|---|
@@ -298,9 +323,10 @@ agents-shipgate scan -c shipgate.yaml
 
 ### Result
 
-| Tools | Critical | High | Medium |
-|---:|---:|---:|---:|
-| 3 | **1** | **10** | **2** |
+**Decision: `blocked`** — `cancel_order` is a destructive, customer-facing write
+with no declared approval policy, which is a critical blocker. The three-tool
+surface also produces a cluster of high-severity evidence gaps (missing scopes,
+owners, idempotency, confirmation) across the write/PII tools.
 
 **Tool inventory** (from `report.json`):
 
@@ -402,7 +428,9 @@ EOF
   agents-shipgate scan -c shipgate.yaml --ci-mode advisory)
 ```
 
-Each run writes `agents-shipgate-reports/report.md` and `report.json` next to its `shipgate.yaml`.
+Each run writes `agents-shipgate-reports/report.{md,json,sarif}` plus the Release
+Evidence Packet `packet.{md,json,html}` next to its `shipgate.yaml`. Read
+`report.json` → `release_decision.decision`, not the Markdown.
 
 ---
 
@@ -410,7 +438,7 @@ Each run writes `agents-shipgate-reports/report.md` and `report.json` next to it
 
 | Property | Where it shows |
 |---|---|
-| Scales to ~600 endpoints | DigitalOcean: 591 tools, ~290 ms wall-clock |
+| Scales to ~600 endpoints in well under a second | DigitalOcean: a several-hundred-tool surface, sub-second wall-clock |
 | Catches purpose contradictions | Twilio: read-only purpose vs `Delete*` operations |
 | Static SDK extraction works without import | OpenAI Agents SDK: AST-only, no execution |
 | Decorator metadata is honored | `description_override` on `faq_lookup_tool` |
@@ -419,5 +447,10 @@ Each run writes `agents-shipgate-reports/report.md` and `report.json` next to it
 | Server-side tools skipped with warning | Anthropic: `web_search_20250305`, `code_execution_20250522` excluded from inventory |
 | Path-traversal containment | A malicious `path: ../../etc/passwd` is rejected with `Input path resolves outside manifest directory` |
 | Plugin trust boundary | `--no-plugins` and `loaded_plugins[]` provenance work end-to-end |
+
+These four are a slice of the ten supported input families (MCP, OpenAPI, OpenAI
+Agents SDK, Anthropic Messages API, Google ADK, LangChain/LangGraph, CrewAI,
+OpenAI API, Codex plugin packages & marketplaces, n8n workflows). The same
+`release_decision` engine and `verify` merge gate apply to all of them.
 
 These behaviors are pinned by the test suite and reproducible from the public sources above.
