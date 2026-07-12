@@ -5,11 +5,7 @@
 > and workflow status. They do not contain completed scan findings, project
 > rankings, or runtime-safety claims.
 
-[Website integration and preview: ThreeMoonsLab/web PR #44 →](https://github.com/ThreeMoonsLab/web/pull/44)
-
-The canonical no-login browser will be available at
-[threemoonslab.com/research/agent-tool-surface-study-2026](https://threemoonslab.com/research/agent-tool-surface-study-2026/)
-when that website change is published.
+[Open the no-login study browser →](https://threemoonslab.com/research/agent-tool-surface-study-2026/)
 
 ---
 
@@ -113,8 +109,7 @@ Stripe AI #232, CrewAI examples #169, ADK samples #1975, OpenAI Agents Python
 
 ## Follow the public artifact
 
-- [Website PR and current preview](https://github.com/ThreeMoonsLab/web/pull/44)
-- [Canonical study browser after publication](https://threemoonslab.com/research/agent-tool-surface-study-2026/)
+- [Study browser](https://threemoonslab.com/research/agent-tool-surface-study-2026/)
 - [Catalog lock](https://threemoonslab.com/research/agent-tool-surface-study-2026/catalog.lock.json)
 - [Historical-corpus lock](https://threemoonslab.com/research/agent-tool-surface-study-2026/historical-corpus.lock.json)
 - [Prepublication JSON](https://threemoonslab.com/research/agent-tool-surface-study-2026/study-results.json)
