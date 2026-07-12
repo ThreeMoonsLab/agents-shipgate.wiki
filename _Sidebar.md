@@ -15,6 +15,9 @@
 - [Baseline Workflow](Baseline-Workflow)
 - [Troubleshooting](Troubleshooting)
 
+**Research**
+- [Tool-Surface Study 2026](Tool-Surface-Study-2026)
+
 **Extending**
 - [Plugin Authoring](Plugin-Authoring)
 - [Architecture](Architecture)

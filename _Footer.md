@@ -1,1 +1,1 @@
-Agents Shipgate · Apache-2.0 · maintained by [Three Moons Lab](https://threemoonslab.com) · [Report a false positive](https://github.com/ThreeMoonsLab/agents-shipgate/issues/new?labels=false-positive)
+Agents Shipgate · Apache-2.0 · maintained by [Three Moons Lab](https://threemoonslab.com) · [2026 tool-surface study](Tool-Surface-Study-2026) · [Report a false positive](https://github.com/ThreeMoonsLab/agents-shipgate/issues/new?labels=false-positive)

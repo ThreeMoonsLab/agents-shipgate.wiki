@@ -6,6 +6,18 @@ When a coding agent (Claude Code, Codex, Cursor) or a human changes what an AI a
 
 **Static by default.** No agent execution. No tool calls. No LLM calls. No MCP connections. No network. No telemetry.
 
+> **Sandbox controls can. Evals measure does. Agents Shipgate reviews should vs. can before merge.**
+>
+> Sandboxes constrain runtime capability. Evals observe behavior in tested
+> scenarios. Agents Shipgate compares the static tool authority introduced by a
+> change with the purpose, scopes, and controls reviewers intended to approve.
+
+**Static only:** Agents Shipgate does not execute the agent, replace runtime
+sandboxing, or prove runtime behavior.
+
+See the preregistered [2026 Open-Source Agent Tool-Surface Study](Tool-Surface-Study-2026)
+for the public catalog, study boundaries, and reproducibility artifacts.
+
 ```bash
 pipx install agents-shipgate
 agents-shipgate init --workspace . --write
@@ -29,6 +41,7 @@ agents-shipgate scan -c shipgate.yaml
 | Write a custom check | [Plugin Authoring](Plugin-Authoring) |
 | Debug an error | [Troubleshooting](Troubleshooting) |
 | Compare against eval/observability | [FAQ](FAQ) |
+| Explore the 2026 open-source Agent study | [Tool-Surface Study 2026](Tool-Surface-Study-2026) |
 | Read the internals | [Architecture](Architecture) |
 
 ---
@@ -42,6 +55,7 @@ A scan against [DigitalOcean's public OpenAPI](Real-World-Examples#digitalocean-
 | | |
 |---|---|
 | **Not** evals | Evals test behavior. Shipgate reviews release artifacts. |
+| **Not** a sandbox | Sandboxes constrain runtime capability. Shipgate cannot stop a tool call in flight. |
 | **Not** observability | Observability records runtime. Shipgate runs before promotion. |
 | **Not** a gateway | Gateways enforce access. Shipgate produces review evidence. |
 

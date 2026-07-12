@@ -20,15 +20,22 @@ change moves the agent's reach. Both write `report.json`; the gate is
 `release_decision.decision` either way. In CI the GitHub Action delegates to
 `verify`, so PR comments are diff-aware.
 
-## How is this different from evals?
+## How do sandboxes, evals, and Shipgate fit together?
 
-| | Evals | Shipgate |
-|---|---|---|
-| What they test | Did the model behave correctly on this input? | What tool surface, schemas, scopes, and policies are we releasing? |
-| When they run | Iteratively during model/prompt iteration | Before promotion to higher permissions |
-| What you do with the output | Tune prompts and retrieval | File a release-review issue |
+**Sandbox controls can. Evals measure does. Agents Shipgate reviews should vs.
+can before merge.**
 
-Evals tell you whether the agent is *good*. Shipgate tells you whether the agent is *reviewable*.
+| | Sandbox | Evals | Agents Shipgate |
+|---|---|---|---|
+| Primary question | What can the runtime access or execute? | What did the agent do in tested scenarios? | Should the static tool authority introduced by this change be approved? |
+| Layer | Runtime capability constraint | Behavior measurement | Pre-merge release review |
+| Typical output | Allowed or denied runtime action | Scenario result or score | Deterministic static findings and merge verdict |
+| Does not prove | Intended purpose or behavior | Capability outside tested scenarios | Runtime behavior or sandbox enforcement |
+
+Use all three when the risk warrants it. Agents Shipgate compares static tool
+authority with the purpose, scopes, and controls reviewers intended to approve;
+it does not execute the agent, replace runtime sandboxing, or prove runtime
+behavior.
 
 ## How is this different from observability/tracing?
 
@@ -103,6 +110,10 @@ The model is built around tool-using agents specifically — `tool_sources`, `ri
 ## Roadmap
 
 The [ROADMAP.md](https://github.com/ThreeMoonsLab/agents-shipgate/blob/main/ROADMAP.md) is the source of truth. The current direction is the **deterministic merge-gate / verifier loop** — `verify` on PR diffs, merge verdicts, capability-change review, and routing trust-root edits to human review. Many earlier roadmap items have since shipped: SARIF output, the Release Evidence Packet, GitLab CI / CircleCI / Jenkins recipes, granular API checks, baselines, policy packs, and broader framework coverage (Anthropic, Google ADK, LangChain/LangGraph, CrewAI, Codex plugins, n8n).
+
+The preregistered [2026 Open-Source Agent Tool-Surface Study](Tool-Surface-Study-2026)
+is a separate research effort. Its prepublication browser exposes frozen inputs
+and workflow state, not project findings or a runtime-safety ranking.
 
 ## Pricing? Hosted version?
 
